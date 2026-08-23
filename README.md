@@ -61,9 +61,13 @@ the better tool.
 
 ## Install
 
-Pre-built binaries for macOS and Linux are on the
+```sh
+brew install nlebedevinc/tap/pulse
+```
+
+Pre-built binaries for macOS and Linux are also on the
 [releases page](https://github.com/nlebedevinc/pulse/releases), or build from
-source with Rust 1.75 or later:
+source:
 
 ```sh
 cargo install --git https://github.com/nlebedevinc/pulse
