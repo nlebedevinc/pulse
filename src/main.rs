@@ -21,13 +21,13 @@ const VERSION: &str = match option_env!("PULSE_VERSION") {
 fn main() -> ExitCode {
     let opts = match parse_args() {
         Ok(Some(opts)) => opts,
-        Ok(None) => return ExitCode::SUCCESS, // --version
+        Ok(None) => return ExitCode::SUCCESS, // --help or --version
         Err(e) => {
-            // Go's flag package prints these bare, then the usage text.
+            // Usage errors go to stderr and exit non-zero; --help does not.
             if !e.is_empty() {
                 eprintln!("{e}");
             }
-            usage();
+            eprint!("{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -99,7 +99,10 @@ fn parse_args() -> Result<Option<Options>, String> {
                 println!("pulse {VERSION}");
                 return Ok(None);
             }
-            "h" | "help" => return Err(String::new()),
+            "h" | "help" => {
+                print!("{USAGE}");
+                return Ok(None);
+            }
             "c" => {
                 let v = value!();
                 count = v.parse().map_err(|_| bad_value(&v, "c"))?;
@@ -157,9 +160,7 @@ fn parse_duration(s: &str) -> Option<Duration> {
     Some(Duration::from_secs_f64(secs))
 }
 
-fn usage() {
-    eprint!(
-        r#"pulse — validate a connection, watch it live, get a verdict
+const USAGE: &str = r#"pulse — validate a connection, watch it live, get a verdict
 
 usage:
   pulse [flags] <host>
@@ -182,9 +183,9 @@ flags:
     	probe with tcp connects instead of icmp
   -version
     	print version and exit
-"#
-    );
-}
+  -h, --help
+    	print this help and exit
+"#;
 
 #[cfg(test)]
 mod tests {
