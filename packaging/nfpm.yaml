@@ -1,0 +1,42 @@
+# Linux packages (.deb, .rpm, .apk, Arch), built by .github/workflows/release.yml.
+# The workflow sets PKG_ARCH (amd64/arm64) and PKG_VERSION, and stages the
+# already-built binary at work/pulse; nfpm only wraps it, it compiles nothing.
+# (nfpm doesn't expand env vars in content paths, hence the fixed path.)
+name: pulse
+arch: ${PKG_ARCH}
+platform: linux
+version: ${PKG_VERSION}
+section: net
+priority: optional
+maintainer: nlebedevinc <https://github.com/nlebedevinc>
+description: Validate a connection, watch it live, get a verdict.
+homepage: https://github.com/nlebedevinc/pulse
+license: MIT
+
+contents:
+  - src: work/pulse
+    dst: /usr/bin/pulse
+    file_info:
+      mode: 0755
+
+  # Debian keeps licenses in the doc dir; everyone else under /usr/share/licenses.
+  - src: LICENSE
+    dst: /usr/share/doc/pulse/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/pulse/LICENSE
+    packager: rpm
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/pulse/LICENSE
+    packager: apk
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/pulse/LICENSE
+    packager: archlinux
+    file_info:
+      mode: 0644
