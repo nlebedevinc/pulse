@@ -1,6 +1,7 @@
 # Linux packages (.deb, .rpm, .apk, Arch), built by .github/workflows/release.yml.
-# The workflow sets PKG_ARCH (amd64/arm64), PKG_VERSION and PKG_BIN, the path
-# to the already-built binary; nfpm only wraps it, it compiles nothing.
+# The workflow sets PKG_ARCH (amd64/arm64) and PKG_VERSION, and stages the
+# already-built binary at work/pulse; nfpm only wraps it, it compiles nothing.
+# (nfpm doesn't expand env vars in content paths, hence the fixed path.)
 name: pulse
 arch: ${PKG_ARCH}
 platform: linux
@@ -13,7 +14,7 @@ homepage: https://github.com/nlebedevinc/pulse
 license: MIT
 
 contents:
-  - src: ${PKG_BIN}
+  - src: work/pulse
     dst: /usr/bin/pulse
     file_info:
       mode: 0755

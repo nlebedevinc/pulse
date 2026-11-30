@@ -163,11 +163,11 @@ jobs:
               mkdir -p "work/$arch-$libc"
               tar -xzf "bin/pulse-$arch-unknown-linux-$libc.tar.gz" -C "work/$arch-$libc"
             done
-            export PKG_BIN="work/$arch-gnu/pulse"
+            cp "work/$arch-gnu/pulse" work/pulse
             nfpm pkg -f packaging/nfpm.yaml -p deb -t "dist/pulse-$arch.deb"
             nfpm pkg -f packaging/nfpm.yaml -p rpm -t "dist/pulse-$arch.rpm"
             nfpm pkg -f packaging/nfpm.yaml -p archlinux -t "dist/pulse-$arch.pkg.tar.zst"
-            export PKG_BIN="work/$arch-musl/pulse"
+            cp "work/$arch-musl/pulse" work/pulse
             nfpm pkg -f packaging/nfpm.yaml -p apk -t "dist/pulse-$arch.apk"
           done
           cd dist
