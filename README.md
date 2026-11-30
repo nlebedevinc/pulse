@@ -61,11 +61,17 @@ the better tool.
 
 ## Install
 
+### Homebrew — macOS and Linux
+
 ```sh
 brew install nlebedevinc/tap/pulse
 ```
 
-On Linux, grab the package for your distro from the latest release:
+Upgrade with `brew upgrade pulse`.
+
+### Linux packages
+
+Grab the package for your distro from the latest release:
 
 ```sh
 url=https://github.com/nlebedevinc/pulse/releases/latest/download
@@ -81,9 +87,18 @@ curl -LO $url/pulse-$arch.apk && sudo apk add --allow-untrusted ./pulse-$arch.ap
 curl -LO $url/pulse-$arch.pkg.tar.zst && sudo pacman -U ./pulse-$arch.pkg.tar.zst
 ```
 
-Plain binaries for macOS and Linux are also on the
-[releases page](https://github.com/nlebedevinc/pulse/releases), or build from
-source:
+These are standalone packages, not a package repository: `apt install pulse`
+by name won't find it, and `apt upgrade` won't update it. To upgrade, install
+the newer package the same way — or use Homebrew, which tracks releases.
+
+### Binaries
+
+The [releases page](https://github.com/nlebedevinc/pulse/releases) has plain
+binaries for macOS (Apple Silicon, Intel) and Linux (x86_64, aarch64). The
+Linux builds run on any distro with glibc 2.17 or newer — RHEL 7 onwards; the
+`linux-musl` builds are fully static. Every file has a `.sha256` next to it.
+
+### From source
 
 ```sh
 cargo install --git https://github.com/nlebedevinc/pulse
@@ -123,6 +138,15 @@ sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
 
 Run `make test`, `make vet` and `make build` before opening a pull request.
 Please keep the tool's scope minimal — new flags should earn their place.
+
+## Releasing
+
+Push a `vX.Y.Z` tag. The release workflow builds every binary and package,
+test-installs the packages on Ubuntu, Debian, Fedora, Rocky, Alpine and Arch,
+then publishes the GitHub release and updates the Homebrew formula in
+[nlebedevinc/homebrew-tap](https://github.com/nlebedevinc/homebrew-tap).
+The tap push authenticates with the `HOMEBREW_TAP_TOKEN` secret — renew it
+when the token expires.
 
 ## License
 
