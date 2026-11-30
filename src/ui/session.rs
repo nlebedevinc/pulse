@@ -22,6 +22,9 @@ use crate::ui::term::{self, RawMode};
 const GRAPH_HEIGHT: usize = 4;
 const MAX_GRAPH_WIDTH: usize = 60;
 const SPIN_INTERVAL: Duration = Duration::from_millis(80);
+/// TCP cross-checks open real connections to the target, so they run no
+/// faster than this however fast ICMP probes.
+const TCP_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Configures a pulse run.
 #[derive(Clone)]
@@ -43,12 +46,20 @@ pub struct Router {
     pub tracker: Tracker,
 }
 
+/// TCP connects to the target, timed alongside ICMP probing to tell a bad
+/// path from a host that merely ignores or deprioritises ping.
+pub struct TcpCheck {
+    pub port: u16,
+    pub tracker: Tracker,
+}
+
 /// The state of an interactive run, kept for the exit summary.
 pub struct Session {
     opts: Options,
     pub checks: Option<Checks>,
     pub tracker: Tracker,
     pub router: Option<Router>,
+    pub tcp_check: Option<TcpCheck>,
     pub kind: String,
     note: Option<String>,
     spin: usize,
@@ -70,6 +81,7 @@ impl Session {
 enum Lane {
     Target,
     Router,
+    TcpCheck,
 }
 
 enum Event {
@@ -93,6 +105,7 @@ pub fn run(opts: Options) -> io::Result<Session> {
         checks: None,
         tracker: Tracker::new(),
         router: None,
+        tcp_check: None,
         kind: String::new(),
         note: None,
         spin: 0,
@@ -118,6 +131,7 @@ pub fn run(opts: Options) -> io::Result<Session> {
     let mut stop: Option<Sender<()>> = None;
     let mut gen: u64 = 0;
     let mut router_stop: Option<Sender<()>> = None;
+    let mut tcp_check_stop: Option<Sender<()>> = None;
 
     while let Ok(ev) = rx.recv() {
         match ev {
@@ -161,7 +175,33 @@ pub fn run(opts: Options) -> io::Result<Session> {
                         };
                         gen += 1;
                         s.kind = p.kind();
-                        stop = Some(spawn_probes(tx.clone(), p, &opts, Lane::Target, gen));
+                        stop = Some(spawn_probes(
+                            tx.clone(),
+                            p,
+                            opts.interval,
+                            opts.count,
+                            Lane::Target,
+                            gen,
+                        ));
+
+                        // Cross-check ICMP with TCP when the port answered
+                        // during checks; with --tcp there's nothing to compare.
+                        if !opts.tcp && tcp_reachable(s.checks.as_ref().unwrap()) {
+                            let p: Box<dyn Prober> =
+                                Box::new(Tcp::new(ip, opts.port, opts.timeout));
+                            s.tcp_check = Some(TcpCheck {
+                                port: opts.port,
+                                tracker: Tracker::new(),
+                            });
+                            tcp_check_stop = Some(spawn_probes(
+                                tx.clone(),
+                                p,
+                                opts.interval.max(TCP_CHECK_INTERVAL),
+                                0, // until the session ends
+                                Lane::TcpCheck,
+                                0,
+                            ));
+                        }
 
                         // The router is always pinged: it is the reference
                         // point, whatever method probes the target.
@@ -171,7 +211,14 @@ pub fn run(opts: Options) -> io::Result<Session> {
                                 ip: gw,
                                 tracker: Tracker::new(),
                             });
-                            router_stop = Some(spawn_probes(tx.clone(), p, &opts, Lane::Router, 0));
+                            router_stop = Some(spawn_probes(
+                                tx.clone(),
+                                p,
+                                opts.interval,
+                                opts.count,
+                                Lane::Router,
+                                0,
+                            ));
                         }
                         scr.paint(&view(&s));
                     }
@@ -190,6 +237,12 @@ pub fn run(opts: Options) -> io::Result<Session> {
                 scr.paint(&view(&s));
             }
 
+            Event::Sample(Lane::TcpCheck, _, sample) => {
+                if let Some(c) = s.tcp_check.as_mut() {
+                    c.tracker.add(sample);
+                }
+            }
+
             Event::Sample(Lane::Target, g, sample) => {
                 if g != gen {
                     continue; // from a prober we already replaced
@@ -200,13 +253,23 @@ pub fn run(opts: Options) -> io::Result<Session> {
                     && s.kind == "icmp"
                 {
                     drop(stop.take()); // cancel the ICMP prober
+                                       // The target is now probed over TCP itself.
+                    drop(tcp_check_stop.take());
+                    s.tcp_check = None;
                     s.note = Some("icmp unavailable · falling back to tcp".into());
                     s.tracker = Tracker::new();
                     let ip = s.checks.as_ref().and_then(|c| c.ip).expect("checked above");
                     let p: Box<dyn Prober> = Box::new(Tcp::new(ip, opts.port, opts.timeout));
                     gen += 1;
                     s.kind = p.kind();
-                    stop = Some(spawn_probes(tx.clone(), p, &opts, Lane::Target, gen));
+                    stop = Some(spawn_probes(
+                        tx.clone(),
+                        p,
+                        opts.interval,
+                        opts.count,
+                        Lane::Target,
+                        gen,
+                    ));
                     continue;
                 }
                 s.tracker.add(sample);
@@ -218,7 +281,7 @@ pub fn run(opts: Options) -> io::Result<Session> {
                     break; // probe count reached
                 }
             }
-            Event::Done(Lane::Router, _) => {}
+            Event::Done(Lane::Router | Lane::TcpCheck, _) => {}
         }
     }
 
@@ -269,16 +332,21 @@ fn router_for(target: IpAddr) -> Option<Ipv4Addr> {
     (gateway::routed(target) && target != IpAddr::V4(gw)).then_some(gw)
 }
 
+/// Whether the startup TCP check connected.
+fn tcp_reachable(c: &Checks) -> bool {
+    c.items.iter().any(|it| it.name == "tcp" && it.ok)
+}
+
 /// Starts probing; dropping the returned sender cancels it.
 fn spawn_probes(
     tx: Sender<Event>,
     p: Box<dyn Prober>,
-    opts: &Options,
+    interval: Duration,
+    count: usize,
     lane: Lane,
     gen: u64,
 ) -> Sender<()> {
     let (stop_tx, stop_rx) = mpsc::channel();
-    let (interval, count) = (opts.interval, opts.count);
     thread::spawn(move || {
         let (out_tx, out_rx) = mpsc::channel();
         let forward = tx.clone();

@@ -47,7 +47,14 @@ fn main() -> ExitCode {
     if let Some(checks) = &s.checks {
         print!(
             "{}",
-            summary(checks, &s.tracker, s.router.as_ref(), &s.kind, s.elapsed())
+            summary(
+                checks,
+                &s.tracker,
+                s.router.as_ref(),
+                s.tcp_check.as_ref(),
+                &s.kind,
+                s.elapsed()
+            )
         );
     }
     ExitCode::SUCCESS

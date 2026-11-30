@@ -130,9 +130,15 @@ Quit with `q`, `esc` or `ctrl+c` — the summary prints either way. Run
 Loss and jitter dominate the verdict because they hurt interactive traffic
 more than raw latency does. TLS and HTTP checks run only when the port is 443.
 
-Routers routinely deprioritise ICMP, so `ping`-style latency can read far
-worse than the traffic you actually care about. If the numbers look
-implausible, compare against `--tcp`.
+Hosts and routers routinely block or deprioritise ICMP, so ping alone can
+condemn a path that carries real traffic fine. pulse cross-checks: while it
+pings, it also times a TCP connect to the same host about once a second. If
+ping looks bad but TCP is clean, the verdict is graded on TCP and says so —
+"this host doesn't answer ping" or "ping is deprioritised on this path" —
+instead of blaming anyone. It only overrules ping when TCP has run long enough
+that real loss at ping's rate would almost certainly have shown up (a lost
+SYN surfaces as a ~1 s connect, and counts as loss), and never while the
+router itself is dropping packets.
 
 ### How the router comparison decides
 
@@ -142,6 +148,7 @@ implausible, compare against `--tcp`.
   answers pings slowly without forwarding traffic slowly.
 - A router that never answers ping is reported as exactly that — pulse won't
   guess.
+- If the TCP cross-check shows ping itself is misleading, nobody is blamed.
 - It's skipped for targets on your own network (the router isn't on that
   path), when the default route has no gateway (typical of full-tunnel VPNs),
   and on Linux when unprivileged ICMP is unavailable.
