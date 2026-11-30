@@ -16,11 +16,23 @@ impl Tracker {
         Self::default()
     }
 
-    /// Records a probe result.
+    /// Records a probe result. Probes overlap, so results can arrive out of
+    /// order; both lists are kept in probe order so the graph and jitter
+    /// see the sequence that was sent. Late arrivals are rare and near the
+    /// end, so the search is short.
     pub fn add(&mut self, s: Sample) {
-        self.samples.push(s);
+        let at = self
+            .samples
+            .iter()
+            .rposition(|x| x.seq < s.seq)
+            .map_or(0, |i| i + 1);
+        self.samples.insert(at, s);
         if let Some(rtt) = s.rtt {
-            self.rtts.push(rtt);
+            let replies_before = self.samples[..at]
+                .iter()
+                .filter(|x| x.rtt.is_some())
+                .count();
+            self.rtts.insert(replies_before, rtt);
         }
     }
 
@@ -127,6 +139,27 @@ mod tests {
         assert_eq!(tr.avg(), ms(25));
         assert_eq!(tr.jitter(), ms(10));
         assert_eq!(tr.last(), ms(40));
+    }
+
+    #[test]
+    fn keeps_probe_order_when_replies_arrive_late() {
+        let mut t = Tracker::new();
+        // seq 1 times out and reports after seq 2 and 3 have replied.
+        t.add(Sample::reply(0, ms(10)));
+        t.add(Sample::reply(2, ms(30)));
+        t.add(Sample::reply(3, ms(40)));
+        t.add(Sample::lost(1));
+        let seqs: Vec<usize> = t.samples.iter().map(|s| s.seq).collect();
+        assert_eq!(seqs, [0, 1, 2, 3]);
+        assert_eq!(t.last(), ms(40));
+        assert_eq!(t.jitter(), ms(15)); // |30-10| and |40-30|, in send order
+
+        // A slow reply landing after a faster, later one.
+        let mut t = Tracker::new();
+        t.add(Sample::reply(1, ms(20)));
+        t.add(Sample::reply(0, ms(300)));
+        assert_eq!(t.samples[0].seq, 0);
+        assert_eq!(t.last(), ms(20));
     }
 
     #[test]
