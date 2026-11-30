@@ -1,8 +1,5 @@
 # pulse
 
-[![ci](https://github.com/nlebedevinc/pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/nlebedevinc/pulse/actions/workflows/ci.yml)
-[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
 **Validate a connection, watch it live, get a verdict.**
 
 `pulse` answers one question: *is my connection actually fine?* It checks every
