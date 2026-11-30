@@ -51,8 +51,9 @@ impl Icmp {
         let start = Instant::now();
         sock.send_to(&pkt, &dst)?;
 
-        // The socket can receive replies to other pings, so read until the
-        // sequence matches or the deadline passes.
+        // The socket can receive replies to other pings — on macOS including
+        // the router probes pulse runs alongside — so read until a reply
+        // from our host with our sequence arrives or the deadline passes.
         loop {
             let left = match self.timeout.checked_sub(start.elapsed()) {
                 Some(d) if !d.is_zero() => d,
@@ -61,12 +62,15 @@ impl Icmp {
             sock.set_read_timeout(Some(left))?;
 
             let mut buf = [MaybeUninit::<u8>::uninit(); 1500];
-            let n = match sock.recv(&mut buf) {
-                Ok(n) => n,
+            let (n, from) = match sock.recv_from(&mut buf) {
+                Ok(r) => r,
                 Err(e) if would_block(&e) => return Ok(None),
                 Err(e) => return Err(e),
             };
-            // SAFETY: recv reports n initialised bytes.
+            if from.as_socket().map(|a| a.ip()) != Some(self.ip) {
+                continue;
+            }
+            // SAFETY: recv_from reports n initialised bytes.
             let raw = unsafe { &*(&buf[..n] as *const [MaybeUninit<u8>] as *const [u8]) };
 
             if let Some(icmp) = echo_reply(v4, raw) {

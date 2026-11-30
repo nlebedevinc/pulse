@@ -2,6 +2,7 @@
 // graph and an end-of-run health verdict.
 
 mod checks;
+mod gateway;
 mod probe;
 mod stats;
 mod ui;
@@ -44,7 +45,10 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     if let Some(checks) = &s.checks {
-        print!("{}", summary(checks, &s.tracker, &s.kind, s.elapsed()));
+        print!(
+            "{}",
+            summary(checks, &s.tracker, s.router.as_ref(), &s.kind, s.elapsed())
+        );
     }
     ExitCode::SUCCESS
 }
@@ -124,7 +128,9 @@ fn parse_args() -> Result<Option<Options>, String> {
         i += 1;
     }
 
-    let host = host.ok_or_else(String::new)?;
+    // No host: answer "is my internet OK?" against a well-known, anycast
+    // target. A hostname rather than 1.1.1.1, so the DNS check means something.
+    let host = host.unwrap_or_else(|| DEFAULT_HOST.into());
     Ok(Some(Options {
         host,
         port,
@@ -160,12 +166,15 @@ fn parse_duration(s: &str) -> Option<Duration> {
     Some(Duration::from_secs_f64(secs))
 }
 
+const DEFAULT_HOST: &str = "one.one.one.one";
+
 const USAGE: &str = r#"pulse — validate a connection, watch it live, get a verdict
 
 usage:
-  pulse [flags] <host>
+  pulse [flags] [host]      host defaults to one.one.one.one
 
 examples:
+  pulse                     is my internet ok? (and is it my wi-fi?)
   pulse google.com          probe with icmp, checks on :443
   pulse -c 60 1.1.1.1       stop after 60 probes
   pulse --tcp -p 22 host    probe a specific tcp port

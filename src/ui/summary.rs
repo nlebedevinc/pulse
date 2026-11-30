@@ -5,10 +5,17 @@ use std::time::Duration;
 use crate::checks::Checks;
 use crate::stats::Tracker;
 use crate::ui::format::{fmt_loss, fmt_ms, fmt_secs, loss_style};
+use crate::ui::session::Router;
 use crate::ui::styles::{Style, BAD_BOLD, BRAND, DIM, OK, OK_BOLD, VALUE, WARN};
-use crate::verdict::Grade;
+use crate::verdict::{locate, Grade};
 
-pub fn summary(checks: &Checks, t: &Tracker, kind: &str, elapsed: Duration) -> String {
+pub fn summary(
+    checks: &Checks,
+    t: &Tracker,
+    router: Option<&Router>,
+    kind: &str,
+    elapsed: Duration,
+) -> String {
     let mut b = String::new();
 
     let mut target = checks.target.clone();
@@ -52,10 +59,30 @@ pub fn summary(checks: &Checks, t: &Tracker, kind: &str, elapsed: Duration) -> S
         b.push('\n');
     }
 
+    if let Some(r) = router.filter(|r| r.tracker.sent() > 0) {
+        let rt = &r.tracker;
+        b.push_str(&format!(
+            "  router {} · {} lost ({})",
+            r.ip,
+            rt.lost(),
+            loss_style(rt.loss()).render(&fmt_loss(rt.loss()))
+        ));
+        if rt.recv() > 0 {
+            b.push_str(&DIM.render(" · avg "));
+            b.push_str(&VALUE.render(&fmt_ms(rt.avg())));
+            b.push_str(&DIM.render(" · jitter "));
+            b.push_str(&VALUE.render(&fmt_ms(rt.jitter())));
+        }
+        b.push('\n');
+    }
+
     let (grade, reason) = t.verdict();
     b.push_str("  verdict: ");
     b.push_str(&grade_style(grade).render(&grade.to_string()));
     b.push_str(&DIM.render(&format!(" — {reason}")));
+    if let Some(origin) = router.and_then(|r| locate(t, &r.tracker)) {
+        b.push_str(&DIM.render(&format!(", {}", origin.describe())));
+    }
     b.push('\n');
     b
 }
