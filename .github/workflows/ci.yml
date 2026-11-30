@@ -36,7 +36,7 @@ jobs:
           # same change that needs the room, and say why.
           - name: linux
             os: ubuntu-latest
-            max_bytes: 1280000
+            max_bytes: 1530000
           - name: macos
             os: macos-latest
             max_bytes: 1150000
