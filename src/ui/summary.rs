@@ -5,14 +5,15 @@ use std::time::Duration;
 use crate::checks::Checks;
 use crate::stats::Tracker;
 use crate::ui::format::{fmt_loss, fmt_ms, fmt_secs, loss_style};
-use crate::ui::session::Router;
+use crate::ui::session::{Router, TcpCheck};
 use crate::ui::styles::{Style, BAD_BOLD, BRAND, DIM, OK, OK_BOLD, VALUE, WARN};
-use crate::verdict::{locate, Grade};
+use crate::verdict::{icmp_misleading, locate, Grade};
 
 pub fn summary(
     checks: &Checks,
     t: &Tracker,
     router: Option<&Router>,
+    tcp_check: Option<&TcpCheck>,
     kind: &str,
     elapsed: Duration,
 ) -> String {
@@ -76,12 +77,43 @@ pub fn summary(
         b.push('\n');
     }
 
-    let (grade, reason) = t.verdict();
+    if let Some(c) = tcp_check.filter(|c| c.tracker.sent() > 0) {
+        let ct = &c.tracker;
+        b.push_str(&format!(
+            "  tcp :{} · {} connects · {} failed",
+            c.port,
+            ct.sent(),
+            ct.lost()
+        ));
+        if ct.recv() > 0 {
+            b.push_str(&DIM.render(" · avg "));
+            b.push_str(&VALUE.render(&fmt_ms(ct.avg())));
+            b.push_str(&DIM.render(" · jitter "));
+            b.push_str(&VALUE.render(&fmt_ms(ct.jitter())));
+        }
+        b.push('\n');
+    }
+
+    // When ICMP looks bad but TCP to the same host is clean, ping is what's
+    // broken, not the path: grade on TCP and blame nobody.
+    let overruled = tcp_check
+        .and_then(|c| icmp_misleading(t, &c.tracker, router.map(|r| &r.tracker)).map(|i| (i, c)));
+    let (grade, reason) = match overruled {
+        Some((_, c)) => c.tracker.verdict(),
+        None => t.verdict(),
+    };
     b.push_str("  verdict: ");
     b.push_str(&grade_style(grade).render(&grade.to_string()));
     b.push_str(&DIM.render(&format!(" — {reason}")));
-    if let Some(origin) = router.and_then(|r| locate(t, &r.tracker)) {
-        b.push_str(&DIM.render(&format!(", {}", origin.describe())));
+    match overruled {
+        Some((issue, c)) => {
+            b.push_str(&DIM.render(&format!(" over tcp :{}; {}", c.port, issue.describe())))
+        }
+        None => {
+            if let Some(origin) = router.and_then(|r| locate(t, &r.tracker)) {
+                b.push_str(&DIM.render(&format!(", {}", origin.describe())));
+            }
+        }
     }
     b.push('\n');
     b
