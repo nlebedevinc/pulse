@@ -32,6 +32,8 @@ jobs:
           # Fully static, for Alpine and other musl systems.
           - os: ubuntu-latest
             target: x86_64-unknown-linux-musl
+          - os: ubuntu-latest
+            target: aarch64-unknown-linux-musl
     steps:
       - uses: actions/checkout@v4
 
@@ -107,8 +109,108 @@ jobs:
           # --version proves the binary loads and every symbol resolves.
           ldd ./pulse || true
 
+  # Wraps the Linux binaries in native packages. Names carry `uname -m`, not
+  # the version, so `releases/latest/download/pulse-$(uname -m).deb` always
+  # resolves. deb, rpm and Arch get the glibc build; apk gets the musl build,
+  # since Alpine has no glibc.
+  packages:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: bin
+          pattern: pulse-*-linux-*
+          merge-multiple: true
+
+      - name: Install nfpm
+        env:
+          NFPM_VERSION: 2.49.0
+        run: |
+          set -euo pipefail
+          base="https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VERSION}"
+          curl -fsSLO "${base}/nfpm_${NFPM_VERSION}_amd64.deb"
+          curl -fsSLO "${base}/checksums.txt"
+          grep " nfpm_${NFPM_VERSION}_amd64.deb\$" checksums.txt | sha256sum -c
+          sudo dpkg -i "nfpm_${NFPM_VERSION}_amd64.deb"
+
+      - name: Build packages
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            export PKG_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            # Untagged runs only test packaging and publish nothing; a plain
+            # placeholder avoids rpm/deb disagreeing on pre-release syntax.
+            export PKG_VERSION="0.0.0"
+          fi
+          mkdir -p dist work
+          for arch in x86_64 aarch64; do
+            case "$arch" in
+              x86_64) export PKG_ARCH=amd64 ;;
+              aarch64) export PKG_ARCH=arm64 ;;
+            esac
+            for libc in gnu musl; do
+              mkdir -p "work/$arch-$libc"
+              tar -xzf "bin/pulse-$arch-unknown-linux-$libc.tar.gz" -C "work/$arch-$libc"
+            done
+            export PKG_BIN="work/$arch-gnu/pulse"
+            nfpm pkg -f packaging/nfpm.yaml -p deb -t "dist/pulse-$arch.deb"
+            nfpm pkg -f packaging/nfpm.yaml -p rpm -t "dist/pulse-$arch.rpm"
+            nfpm pkg -f packaging/nfpm.yaml -p archlinux -t "dist/pulse-$arch.pkg.tar.zst"
+            export PKG_BIN="work/$arch-musl/pulse"
+            nfpm pkg -f packaging/nfpm.yaml -p apk -t "dist/pulse-$arch.apk"
+          done
+          cd dist
+          for f in *; do sha256sum "$f" > "$f.sha256"; done
+          ls -l
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: dist/*
+          if-no-files-found: error
+
+  # Installs each package with the distro's own package manager, the way a
+  # user would, then runs it. Uses docker directly rather than `container:`
+  # so the images need nothing the runner's JS actions depend on.
+  verify-packages:
+    name: install on ${{ matrix.image }}
+    needs: packages
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:20.04
+            install: apt-get install -y ./pulse-x86_64.deb
+          - image: debian:12
+            install: apt-get install -y ./pulse-x86_64.deb
+          - image: fedora:latest
+            install: dnf install -y ./pulse-x86_64.rpm
+          - image: rockylinux:8
+            install: dnf install -y ./pulse-x86_64.rpm
+          - image: alpine:latest
+            install: apk add --allow-untrusted ./pulse-x86_64.apk
+          - image: archlinux:latest
+            install: pacman -U --noconfirm ./pulse-x86_64.pkg.tar.zst
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+
+      - name: Install and run
+        run: |
+          docker run --rm -v "$PWD:/pkg" -w /pkg ${{ matrix.image }} sh -euc '
+            ${{ matrix.install }}
+            command -v pulse
+            pulse --version
+          '
+
   release:
-    needs: [build, verify]
+    needs: [build, verify, packages, verify-packages]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:

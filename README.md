@@ -65,7 +65,23 @@ the better tool.
 brew install nlebedevinc/tap/pulse
 ```
 
-Pre-built binaries for macOS and Linux are also on the
+On Linux, grab the package for your distro from the latest release:
+
+```sh
+url=https://github.com/nlebedevinc/pulse/releases/latest/download
+arch=$(uname -m)   # x86_64 or aarch64
+
+# Debian, Ubuntu
+curl -LO $url/pulse-$arch.deb && sudo apt install ./pulse-$arch.deb
+# Fedora, RHEL, Rocky
+sudo dnf install $url/pulse-$arch.rpm
+# Alpine
+curl -LO $url/pulse-$arch.apk && sudo apk add --allow-untrusted ./pulse-$arch.apk
+# Arch
+curl -LO $url/pulse-$arch.pkg.tar.zst && sudo pacman -U ./pulse-$arch.pkg.tar.zst
+```
+
+Plain binaries for macOS and Linux are also on the
 [releases page](https://github.com/nlebedevinc/pulse/releases), or build from
 source:
 
