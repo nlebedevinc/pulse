@@ -31,10 +31,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Size budgets for the release binary. pulse exists to be small, so
+          # growth past these fails the build; raise them deliberately, in the
+          # same change that needs the room, and say why.
           - name: linux
             os: ubuntu-latest
+            max_bytes: 1530000
           - name: macos
             os: macos-latest
+            max_bytes: 1150000
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -42,3 +47,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test
       - run: cargo build --release
+      - name: Check binary size
+        run: |
+          size=$(wc -c < target/release/pulse | tr -d ' ')
+          echo "release binary: $size bytes (budget ${{ matrix.max_bytes }})" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$size" -gt ${{ matrix.max_bytes }} ]; then
+            echo "::error::release binary is $size bytes, over the ${{ matrix.max_bytes }}-byte budget"
+            exit 1
+          fi
