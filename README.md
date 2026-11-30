@@ -11,6 +11,7 @@ with a live latency graph, and ends with an honest, evidence-based verdict.
 
            ▂▂▁▂▂▃▂▂▂▂▂▂█▂▂▁▂▂▂▂×▂▂▂▂▃▂▂▂▂▂▂▂▂
   last 23.4ms   min 18.2ms   avg 24.1ms   max 89.3ms   jitter 3.2ms   loss 2%
+  router 192.168.1.1   avg 2.1ms   jitter 0.4ms   loss 0%
 
   ✓ dns     29ms  142.250.217.238, 2607:f8b0:4006:816::200e
   ✓ tcp     13ms  :443
@@ -26,7 +27,8 @@ On exit it prints a summary you can paste straight into a bug report:
 pulse summary — google.com (142.250.217.238)
   34 probes over 34s via icmp · 1 lost (3%)
   rtt min/avg/max 18.2ms/24.1ms/89.3ms · p95 31.2ms · jitter 3.2ms
-  verdict: degraded — intermittent packet loss
+  router 192.168.1.1 · 0 lost (0%) · avg 2.1ms · jitter 0.4ms
+  verdict: degraded — intermittent packet loss, starts beyond your router (ISP or remote side)
 ```
 
 ## Why pulse
@@ -37,6 +39,10 @@ which part of it doesn't.
 - **It shows which layer broke.** "DNS resolved but the TLS handshake failed"
   is a different problem from "host unreachable", and it's the first thing
   worth knowing during an outage.
+- **It tells you whose problem it is.** pulse pings your router alongside
+  the target. Loss at the router means your Wi-Fi or LAN; a clean router
+  means the trouble is upstream — your ISP or the remote side. Same symptom,
+  opposite fixes.
 - **It measures what actually hurts.** Jitter and p95, not just an average.
   Tail latency and variance are what wreck calls, gaming and SSH; a mean
   figure hides both.
@@ -101,11 +107,13 @@ Linux builds run on any distro with glibc 2.17 or newer — RHEL 7 onwards; the
 cargo install --git https://github.com/nlebedevinc/pulse
 ```
 
-A single 1.1 MB binary — no runtime, no config files, nothing to set up.
+A single binary of 1.1–1.5 MB depending on platform — no runtime, no config
+files, nothing to set up.
 
 ## Usage
 
 ```sh
+pulse                       # is my internet ok — and is it my wi-fi?
 pulse google.com            # icmp probes, checks against :443
 pulse -c 60 1.1.1.1         # stop automatically after 60 probes
 pulse -i 200ms 10.0.0.1     # probe 5× per second
@@ -123,6 +131,13 @@ more than raw latency does. TLS and HTTP checks run only when the port is 443.
 Routers routinely deprioritise ICMP, so `ping`-style latency can read far
 worse than the traffic you actually care about. If the numbers look
 implausible, compare against `--tcp`.
+
+With no host, pulse probes `one.one.one.one`. The router comparison only
+names a culprit when the target is actually degraded, and judges the router
+on loss and jitter, never latency — a busy router answers pings slowly
+without forwarding traffic slowly. It is skipped for targets on your own
+network, when the default route has no gateway (typical of full-tunnel
+VPNs), and on Linux when unprivileged ICMP is unavailable.
 
 pulse is interactive and needs a TTY. On Linux, unprivileged ICMP sockets may
 need enabling once — or just use `--tcp`:
