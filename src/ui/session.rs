@@ -2,12 +2,14 @@
 //! live view, and hands back the state the exit summary needs.
 
 use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr};
 use std::os::fd::AsRawFd;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::checks::{self, Check, Checks};
+use crate::gateway;
 use crate::probe::{self, icmp::Icmp, tcp::Tcp, Failure, Prober, Sample};
 use crate::stats::Tracker;
 use crate::ui::format::{fmt_loss, fmt_ms, fmt_secs, loss_style};
@@ -34,11 +36,19 @@ pub struct Options {
     pub tcp: bool,
 }
 
+/// The local router, probed alongside the target so a problem can be placed
+/// on one side of it or the other.
+pub struct Router {
+    pub ip: Ipv4Addr,
+    pub tracker: Tracker,
+}
+
 /// The state of an interactive run, kept for the exit summary.
 pub struct Session {
     opts: Options,
     pub checks: Option<Checks>,
     pub tracker: Tracker,
+    pub router: Option<Router>,
     pub kind: String,
     note: Option<String>,
     spin: usize,
@@ -55,12 +65,19 @@ impl Session {
     }
 }
 
+/// Which prober a result came from.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    Target,
+    Router,
+}
+
 enum Event {
     Key(u8),
     Tick,
     Checks(Box<Checks>),
-    Sample(u64, Sample),
-    Done(u64),
+    Sample(Lane, u64, Sample),
+    Done(Lane, u64),
 }
 
 /// Runs the session until the probe count is reached or the user quits. It
@@ -75,6 +92,7 @@ pub fn run(opts: Options) -> io::Result<Session> {
         opts: opts.clone(),
         checks: None,
         tracker: Tracker::new(),
+        router: None,
         kind: String::new(),
         note: None,
         spin: 0,
@@ -99,6 +117,7 @@ pub fn run(opts: Options) -> io::Result<Session> {
     // Cancels the running prober when dropped or replaced.
     let mut stop: Option<Sender<()>> = None;
     let mut gen: u64 = 0;
+    let mut router_stop: Option<Sender<()>> = None;
 
     while let Ok(ev) = rx.recv() {
         match ev {
@@ -142,13 +161,36 @@ pub fn run(opts: Options) -> io::Result<Session> {
                         };
                         gen += 1;
                         s.kind = p.kind();
-                        stop = Some(spawn_probes(tx.clone(), p, &opts, gen));
+                        stop = Some(spawn_probes(tx.clone(), p, &opts, Lane::Target, gen));
+
+                        // The router is always pinged: it is the reference
+                        // point, whatever method probes the target.
+                        if let Some(gw) = router_for(ip) {
+                            let p: Box<dyn Prober> = Box::new(Icmp::new(gw.into(), opts.timeout));
+                            s.router = Some(Router {
+                                ip: gw,
+                                tracker: Tracker::new(),
+                            });
+                            router_stop = Some(spawn_probes(tx.clone(), p, &opts, Lane::Router, 0));
+                        }
                         scr.paint(&view(&s));
                     }
                 }
             }
 
-            Event::Sample(g, sample) => {
+            Event::Sample(Lane::Router, _, sample) => {
+                // No unprivileged ICMP: drop the comparison quietly; the
+                // target lane reports the fallback.
+                if sample.failure == Some(Failure::Permission) {
+                    drop(router_stop.take());
+                    s.router = None;
+                } else if let Some(r) = s.router.as_mut() {
+                    r.tracker.add(sample);
+                }
+                scr.paint(&view(&s));
+            }
+
+            Event::Sample(Lane::Target, g, sample) => {
                 if g != gen {
                     continue; // from a prober we already replaced
                 }
@@ -164,18 +206,19 @@ pub fn run(opts: Options) -> io::Result<Session> {
                     let p: Box<dyn Prober> = Box::new(Tcp::new(ip, opts.port, opts.timeout));
                     gen += 1;
                     s.kind = p.kind();
-                    stop = Some(spawn_probes(tx.clone(), p, &opts, gen));
+                    stop = Some(spawn_probes(tx.clone(), p, &opts, Lane::Target, gen));
                     continue;
                 }
                 s.tracker.add(sample);
                 scr.paint(&view(&s));
             }
 
-            Event::Done(g) => {
+            Event::Done(Lane::Target, g) => {
                 if g == gen {
                     break; // probe count reached
                 }
             }
+            Event::Done(Lane::Router, _) => {}
         }
     }
 
@@ -219,8 +262,21 @@ fn spawn_checks(tx: Sender<Event>, opts: &Options) {
     });
 }
 
+/// The router to compare `target` against, if there is one and traffic to
+/// the target actually goes through it.
+fn router_for(target: IpAddr) -> Option<Ipv4Addr> {
+    let gw = gateway::default_v4()?;
+    (gateway::routed(target) && target != IpAddr::V4(gw)).then_some(gw)
+}
+
 /// Starts probing; dropping the returned sender cancels it.
-fn spawn_probes(tx: Sender<Event>, p: Box<dyn Prober>, opts: &Options, gen: u64) -> Sender<()> {
+fn spawn_probes(
+    tx: Sender<Event>,
+    p: Box<dyn Prober>,
+    opts: &Options,
+    lane: Lane,
+    gen: u64,
+) -> Sender<()> {
     let (stop_tx, stop_rx) = mpsc::channel();
     let (interval, count) = (opts.interval, opts.count);
     thread::spawn(move || {
@@ -228,7 +284,7 @@ fn spawn_probes(tx: Sender<Event>, p: Box<dyn Prober>, opts: &Options, gen: u64)
         let forward = tx.clone();
         let pump = thread::spawn(move || {
             while let Ok(s) = out_rx.recv() {
-                if forward.send(Event::Sample(gen, s)).is_err() {
+                if forward.send(Event::Sample(lane, gen, s)).is_err() {
                     return;
                 }
             }
@@ -236,7 +292,7 @@ fn spawn_probes(tx: Sender<Event>, p: Box<dyn Prober>, opts: &Options, gen: u64)
         probe::run(&*p, interval, count, &stop_rx, &out_tx);
         drop(out_tx);
         let _ = pump.join();
-        let _ = tx.send(Event::Done(gen));
+        let _ = tx.send(Event::Done(lane, gen));
     });
     stop_tx
 }
@@ -289,7 +345,12 @@ fn view(s: &Session) -> String {
         b.push_str(&indent(&graph(&s.tracker.samples, gw, GRAPH_HEIGHT)));
         b.push_str("\n\n");
         b.push_str(&indent(&stats_line(s)));
-        b.push_str("\n\n");
+        b.push('\n');
+        if let Some(r) = &s.router {
+            b.push_str(&indent(&router_line(r)));
+            b.push('\n');
+        }
+        b.push('\n');
     } else {
         b.push_str(&indent(
             &DIM.render(&format!("{} probing…", SPIN_FRAMES[s.spin])),
@@ -329,6 +390,28 @@ fn stats_line(s: &Session) -> String {
         ),
     ];
     parts.join("   ")
+}
+
+/// The router's figures, in the same shape as the stats line so the two
+/// read as a comparison.
+fn router_line(r: &Router) -> String {
+    let t = &r.tracker;
+    let label = DIM.render(&format!("router {}", r.ip));
+    if t.sent() == 0 {
+        return label;
+    }
+    if t.recv() == 0 {
+        return format!("{label}   {}", DIM.render("no replies yet"));
+    }
+    format!(
+        "{label}   {}{}   {}{}   {}{}",
+        DIM.render("avg "),
+        VALUE.render(&fmt_ms(t.avg())),
+        DIM.render("jitter "),
+        VALUE.render(&fmt_ms(t.jitter())),
+        DIM.render("loss "),
+        loss_style(t.loss()).render(&fmt_loss(t.loss()))
+    )
 }
 
 fn footer(s: &Session) -> String {
