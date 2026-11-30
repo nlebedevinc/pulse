@@ -46,6 +46,13 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
+      # cargo-zigbuild drives zig as the C compiler/linker; it doesn't ship it.
+      - name: Install zig
+        if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.13.0
+
       - name: Install cargo-zigbuild
         if: runner.os == 'Linux'
         uses: taiki-e/install-action@v2
