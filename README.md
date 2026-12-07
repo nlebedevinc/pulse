@@ -77,6 +77,12 @@ brew install nlebedevinc/tap/pulse
 
 Upgrade with `brew upgrade pulse`.
 
+### Arch Linux — AUR
+
+```sh
+yay -S pulse-cli-bin     # or paru, or any AUR helper
+```
+
 ### Linux packages
 
 Grab the package for your distro from the latest release:
@@ -188,10 +194,10 @@ rules protect them:
 
 Push a `vX.Y.Z` tag. The release workflow builds every binary and package,
 test-installs the packages on Ubuntu, Debian, Fedora, Rocky, Alpine and Arch,
-then publishes the GitHub release and updates the Homebrew formula in
+then publishes the GitHub release, the AUR package and the Homebrew formula in
 [nlebedevinc/homebrew-tap](https://github.com/nlebedevinc/homebrew-tap).
-The tap push authenticates with the `HOMEBREW_TAP_TOKEN` secret — renew it
-when the token expires.
+The AUR push authenticates with the `AUR_SSH_KEY` secret and the tap push
+with `HOMEBREW_TAP_TOKEN` — renew the token when it expires.
 
 ## License
 
