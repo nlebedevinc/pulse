@@ -3,9 +3,12 @@ name: aur
 # Publishes pulse-cli-bin to the AUR (https://aur.archlinux.org/packages/pulse-cli-bin).
 # Called by release.yml after a release is published; can also be run by hand
 # for an existing release. With publish off it only builds, installs and
-# checks the package — a safe dry run.
+# checks the package — a safe dry run, which is also what pull requests that
+# touch the packaging get, against the latest release.
 
 on:
+  pull_request:
+    paths: ["packaging/aur/**", ".github/workflows/aur.yml"]
   workflow_call:
     inputs:
       version:
@@ -38,11 +41,22 @@ jobs:
       - name: Install build tools
         run: pacman -Syu --noconfirm --needed base-devel git openssh namcap
 
+      - name: Pick version
+        run: |
+          set -eu
+          v="${{ inputs.version }}"
+          if [ -z "$v" ]; then
+            latest=$(curl -fsSLo /dev/null -w '%{url_effective}' \
+              "https://github.com/${GITHUB_REPOSITORY}/releases/latest")
+            v=${latest##*/}
+          fi
+          echo "VERSION=${v#v}" >> "$GITHUB_ENV"
+
       - name: Render PKGBUILD
         run: |
           set -eu
           mkdir -p out
-          packaging/aur/render.sh "${{ inputs.version }}" > out/PKGBUILD
+          packaging/aur/render.sh "$VERSION" > out/PKGBUILD
           cat out/PKGBUILD
 
       # makepkg refuses to run as root.
@@ -54,7 +68,7 @@ jobs:
           su builder -c "cd out && makepkg --noconfirm"
           namcap out/PKGBUILD out/*.pkg.tar.zst
           pacman -U --noconfirm out/*.pkg.tar.zst
-          pulse --version | grep -F "${{ inputs.version }}"
+          pulse --version | grep -F "$VERSION"
           su builder -c "cd out && makepkg --printsrcinfo" > out/.SRCINFO
           cat out/.SRCINFO
 
@@ -87,5 +101,5 @@ jobs:
             echo "AUR package already current"
             exit 0
           fi
-          git commit -m "Update to ${{ inputs.version }}"
+          git commit -m "Update to $VERSION"
           git push origin HEAD:master
