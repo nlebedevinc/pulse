@@ -314,3 +314,14 @@ jobs:
           fi
           git commit -m "pulse ${GITHUB_REF_NAME}"
           git push
+
+  # Publishes pulse-cli-bin to the AUR. Needs the AUR_SSH_KEY secret; see
+  # aur.yml.
+  aur:
+    needs: release
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/aur.yml
+    with:
+      version: ${{ github.ref_name }}
+    secrets:
+      AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}

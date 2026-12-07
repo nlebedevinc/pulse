@@ -1,0 +1,91 @@
+name: aur
+
+# Publishes pulse-cli-bin to the AUR (https://aur.archlinux.org/packages/pulse-cli-bin).
+# Called by release.yml after a release is published; can also be run by hand
+# for an existing release. With publish off it only builds, installs and
+# checks the package — a safe dry run.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: true
+    secrets:
+      AUR_SSH_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released version, e.g. 0.2.0"
+        type: string
+        required: true
+      publish:
+        description: "Push to the AUR (off = build and test only)"
+        type: boolean
+        default: false
+
+jobs:
+  aur:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: pacman -Syu --noconfirm --needed base-devel git openssh namcap
+
+      - name: Render PKGBUILD
+        run: |
+          set -eu
+          mkdir -p out
+          packaging/aur/render.sh "${{ inputs.version }}" > out/PKGBUILD
+          cat out/PKGBUILD
+
+      # makepkg refuses to run as root.
+      - name: Build, install and check
+        run: |
+          set -eu
+          useradd -m builder
+          chown -R builder out
+          su builder -c "cd out && makepkg --noconfirm"
+          namcap out/PKGBUILD out/*.pkg.tar.zst
+          pacman -U --noconfirm out/*.pkg.tar.zst
+          pulse --version | grep -F "${{ inputs.version }}"
+          su builder -c "cd out && makepkg --printsrcinfo" > out/.SRCINFO
+          cat out/.SRCINFO
+
+      - name: Push to AUR
+        if: inputs.publish
+        env:
+          AUR_SSH_KEY: ${{ secrets.AUR_SSH_KEY }}
+        run: |
+          set -eu
+          if [ -z "$AUR_SSH_KEY" ]; then
+            echo "::error::AUR_SSH_KEY secret is not set"
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "$AUR_SSH_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          # Pinned host key, as published on https://aur.archlinux.org.
+          echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > ~/.ssh/known_hosts
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/aur -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+
+          # Cloning a package that doesn't exist yet gives an empty repo; the
+          # first push creates it.
+          git clone ssh://aur@aur.archlinux.org/pulse-cli-bin.git aur
+          cp out/PKGBUILD out/.SRCINFO aur/
+          cd aur
+          git config user.name "nlebedevinc"
+          git config user.email "nlebedevinc@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if git diff --cached --quiet; then
+            echo "AUR package already current"
+            exit 0
+          fi
+          git commit -m "Update to ${{ inputs.version }}"
+          git push origin HEAD:master
