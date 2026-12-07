@@ -29,7 +29,7 @@ pkgdesc="Is it your Wi-Fi or your ISP? Checks DNS, TCP, TLS and HTTP, watches th
 arch=('x86_64' 'aarch64')
 url="https://github.com/${repo}"
 license=('MIT')
-depends=('glibc' 'gcc-libs')
+depends=('glibc')
 provides=('pulse-cli')
 # Other packages named pulse install /usr/bin/pulse too.
 conflicts=('pulse-cli' 'pulse')
